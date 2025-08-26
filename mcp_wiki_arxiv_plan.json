@@ -1,0 +1,291 @@
+{
+  "project_name": "mcp-wiki-arxiv",
+  "version": "0.1.0",
+  "last_updated_utc": "2025-08-26T06:04:19.808133Z",
+  "summary": "An MCP (Model Context Protocol) server exposing Wikipedia and arXiv as tools/resources so an MCP-aware client can fetch knowledge and pass it to Gemini for synthesis.",
+  "goals": [
+    "Expose small, predictable tools for Wikipedia and arXiv search/fetch.",
+    "Keep the server stateless and reusable with any LLM (Gemini as default in the client).",
+    "Return compact, structured data suitable for prompt injection."
+  ],
+  "non_goals": [
+    "Perform heavy summarization or reasoning in the server (delegate to Gemini).",
+    "Maintain a persistent database (optional in-memory cache only)."
+  ],
+  "apis_and_licenses": {
+    "wikipedia": {
+      "endpoints": [
+        "https://en.wikipedia.org/w/rest.php/v1/search/title",
+        "https://en.wikipedia.org/api/rest_v1/page/summary/{title}"
+      ],
+      "notes": "Follow Wikipedia API etiquette and rate limits; include user-agent."
+    },
+    "arxiv": {
+      "endpoints": [
+        "https://export.arxiv.org/api/query?search_query=..."
+      ],
+      "notes": "arXiv exposes Atom feeds; parse entries for metadata and PDF links."
+    }
+  },
+  "architecture": {
+    "mcp_server": "Node.js/TypeScript using @modelcontextprotocol/sdk over stdio (or WebSocket).",
+    "transport": "JSON-RPC over stdio by default.",
+    "components": [
+      "Tool handlers: search_wikipedia, search_arxiv",
+      "Resource handlers: wikipedia:/page/{title}, arxiv:/id/{id}",
+      "HTTP client with retries/backoff and user-agent",
+      "Optional LRU cache (in-memory)",
+      "Schema validation with zod"
+    ],
+    "client_role": "The MCP client decides when to call tools; results are fed into Gemini for synthesis."
+  },
+  "mcp": {
+    "tools": [
+      {
+        "name": "search_wikipedia",
+        "description": "Search Wikipedia titles and return titles + descriptions + URLs.",
+        "input_schema": {
+          "query": "string"
+        },
+        "output_schema": [
+          {
+            "title": "string",
+            "description": "string",
+            "url": "string"
+          }
+        ]
+      },
+      {
+        "name": "search_arxiv",
+        "description": "Search arXiv and return papers with id, title, authors, abstract, pdf URL (if available).",
+        "input_schema": {
+          "query": "string",
+          "max_results": "int<=20 (optional)"
+        },
+        "output_schema": [
+          {
+            "id": "string",
+            "title": "string",
+            "authors": [
+              "string"
+            ],
+            "summary": "string",
+            "pdf": "string?"
+          }
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "uri_template": "wikipedia:/page/{title}",
+        "description": "Fetch a Wikipedia page summary by title.",
+        "path_schema": {
+          "title": "string"
+        },
+        "output_schema": {
+          "title": "string",
+          "extract": "string",
+          "url": "string"
+        }
+      },
+      {
+        "uri_template": "arxiv:/id/{id}",
+        "description": "Fetch an arXiv paper by id (metadata + abstract).",
+        "path_schema": {
+          "id": "string"
+        },
+        "output_schema": {
+          "id": "string",
+          "title": "string",
+          "authors": [
+            "string"
+          ],
+          "summary": "string",
+          "pdf": "string?"
+        }
+      }
+    ]
+  },
+  "data_models": {
+    "WikipediaSearchResult": {
+      "title": "string",
+      "description": "string",
+      "url": "string"
+    },
+    "WikipediaPage": {
+      "title": "string",
+      "extract": "string",
+      "url": "string"
+    },
+    "ArxivPaper": {
+      "id": "string",
+      "title": "string",
+      "authors": [
+        "string"
+      ],
+      "summary": "string",
+      "pdf": "string?"
+    }
+  },
+  "implementation_steps": [
+    {
+      "step": 1,
+      "title": "Bootstrap project",
+      "tasks": [
+        "Initialize Node/TS project; add @modelcontextprotocol/sdk, zod, node-fetch (or undici).",
+        "Set up tsconfig and build script; enable ES modules."
+      ]
+    },
+    {
+      "step": 2,
+      "title": "HTTP helpers",
+      "tasks": [
+        "Create fetch wrapper with custom User-Agent, timeout, and retry/backoff.",
+        "Add minimal XML parsing for arXiv Atom (or use a small Atom parser)."
+      ]
+    },
+    {
+      "step": 3,
+      "title": "Define zod schemas",
+      "tasks": [
+        "Input/output schemas for tools and resources.",
+        "Centralize types: WikipediaSearchResult, ArxivPaper."
+      ]
+    },
+    {
+      "step": 4,
+      "title": "Implement tools",
+      "tasks": [
+        "search_wikipedia: call title search endpoint; map to schema.",
+        "search_arxiv: call arXiv query; parse entries; map to schema."
+      ]
+    },
+    {
+      "step": 5,
+      "title": "Implement resources",
+      "tasks": [
+        "wikipedia:/page/{title}: call summary endpoint; map to schema.",
+        "arxiv:/id/{id}: accept bare id or URL; lookup via arXiv query."
+      ]
+    },
+    {
+      "step": 6,
+      "title": "Caching (optional)",
+      "tasks": [
+        "Add LRU cache by URL key; set short TTLs (e.g., 5–15 min)."
+      ]
+    },
+    {
+      "step": 7,
+      "title": "Observability",
+      "tasks": [
+        "Structured logs (JSON) for tool invocations, latency, and errors.",
+        "Redact PII; log API status codes."
+      ]
+    },
+    {
+      "step": 8,
+      "title": "Hardening & limits",
+      "tasks": [
+        "Validate inputs; clamp max_results; refuse overly long queries.",
+        "Rate limit per tool; handle API 429/5xx with exponential backoff."
+      ]
+    },
+    {
+      "step": 9,
+      "title": "Client integration (Gemini)",
+      "tasks": [
+        "Wire the MCP client (agent/IDE) to this server over stdio.",
+        "On user prompt, let model call tools; inject results into Gemini prompt.",
+        "Ask Gemini to synthesize and cite URLs in the final answer."
+      ]
+    },
+    {
+      "step": 10,
+      "title": "Testing",
+      "tasks": [
+        "Unit-test XML parsing and schema validation.",
+        "Integration tests against live Wikipedia/arXiv (record cassettes).",
+        "Contract tests for MCP tool/resource discovery."
+      ]
+    }
+  ],
+  "example_calls": {
+    "tools": [
+      {
+        "name": "search_wikipedia",
+        "input": {
+          "query": "topological qubit"
+        }
+      },
+      {
+        "name": "search_arxiv",
+        "input": {
+          "query": "topological qubit",
+          "max_results": 5
+        }
+      }
+    ],
+    "resources": [
+      {
+        "uri": "wikipedia:/page/Topological_quantum_computing"
+      },
+      {
+        "uri": "arxiv:/id/2306.00001"
+      }
+    ]
+  },
+  "error_handling": {
+    "types": [
+      "NetworkError",
+      "RateLimited",
+      "UpstreamBadResponse",
+      "SchemaValidationError",
+      "InputValidationError",
+      "Timeout"
+    ],
+    "strategy": "Retry with exponential backoff for idempotent GETs; return typed MCP errors with actionable messages."
+  },
+  "security_and_compliance": {
+    "outbound_only": true,
+    "no_user_data_storage": true,
+    "headers": "Set informative User-Agent; avoid leaking tokens/PII in logs.",
+    "sandboxing": "Avoid executing untrusted code; treat API data as untrusted."
+  },
+  "configuration": {
+    "env": {
+      "HTTP_USER_AGENT": "mcp-wiki-arxiv/0.1 (+contact@example.com)",
+      "HTTP_TIMEOUT_MS": 10000,
+      "CACHE_TTL_SECONDS": 600
+    }
+  },
+  "dependencies": [
+    "@modelcontextprotocol/sdk",
+    "zod",
+    "node-fetch (or undici)",
+    "lru-cache (optional)",
+    "xml parser (optional: fast-xml-parser)"
+  ],
+  "milestones": [
+    {
+      "m1": "MCP server exposes tools/resources; manual tests pass."
+    },
+    {
+      "m2": "Client (Gemini) integration with tool use; end-to-end demo."
+    },
+    {
+      "m3": "Observability + caching; basic rate limiting."
+    }
+  ],
+  "risks": [
+    "arXiv Atom parsing brittleness; prefer a real parser.",
+    "API rate limits or availability.",
+    "Overly large payloads causing token pressure in Gemini prompts."
+  ],
+  "future_extensions": [
+    "Add PubMed, Crossref, and GitHub search tools.",
+    "Section-aware Wikipedia fetch (headings -> chunks).",
+    "Embeddings + local vector cache (DuckDB/SQLite)."
+  ],
+  "license": "MIT (project code). Respect Wikipedia and arXiv terms for fetched content."
+}
