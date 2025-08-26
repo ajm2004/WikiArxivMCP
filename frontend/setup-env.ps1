@@ -33,7 +33,7 @@ if (Test-Path ".env") {
 }
 
 # Also set for current session (backward compatibility)
-$env:GEMINI_API_KEY="AIzaSyBrp0IAa0lk5nTOxZgGxSin-P0nj2trX2k"
+$env:GEMINI_API_KEY="$([Environment]::GetEnvironmentVariable('GEMINI_API_KEY', 'Process'))"
 
 Write-Host "`nEnvironment configured successfully!" -ForegroundColor Green
 Write-Host "You can now run: npm start" -ForegroundColor Yellow
